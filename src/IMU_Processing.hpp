@@ -25,6 +25,11 @@
 
 #define MAX_INI_COUNT (10)
 
+/** If true: at IMU init, align world +Z to averaged accel direction (gravity opposes -Z). Works for m/s^2 or unit-normalized accel. */
+#ifndef IMU_ALIGN_WORLD_Z_TO_GRAVITY
+#define IMU_ALIGN_WORLD_Z_TO_GRAVITY 1
+#endif
+
 const bool time_list(PointType &x, PointType &y) {return (x.curvature < y.curvature);};
 
 /// *************IMU Process and undistortion
@@ -185,14 +190,23 @@ void ImuProcess::IMU_init(const MeasureGroup &meas, esekfom::esekf<state_ikfom, 
     cov_acc = cov_acc * (N - 1.0) / N + (cur_acc - mean_acc).cwiseProduct(cur_acc - mean_acc) * (N - 1.0) / (N * N);
     cov_gyr = cov_gyr * (N - 1.0) / N + (cur_gyr - mean_gyr).cwiseProduct(cur_gyr - mean_gyr) * (N - 1.0) / (N * N);
 
-    // cout<<"acc norm: "<<cur_acc.norm()<<" "<<mean_acc.norm()<<endl;
-
     N ++;
   }
   state_ikfom init_state = kf_state.get_x();
-  init_state.grav = S2(- mean_acc / mean_acc.norm() * G_m_s2);
-  
-  //state_inout.rot = Eye3d; // Exp(mean_acc.cross(V3D(0, 0, -1 / scale_gravity)));
+#if IMU_ALIGN_WORLD_Z_TO_GRAVITY
+  const double acc_norm = mean_acc.norm();
+  if (acc_norm > 1e-9)
+  {
+    init_state.rot = SO3(Eigen::Quaterniond::FromTwoVectors(mean_acc / acc_norm, V3D(0., 0., 1.)));
+    init_state.grav = S2(0.0, 0.0, -1.0);
+  }
+  else
+  {
+    init_state.grav = S2(0.0, 0.0, -1.0);
+  }
+#else
+  init_state.grav = S2(-mean_acc / mean_acc.norm() * G_m_s2);
+#endif
   init_state.bg  = mean_gyr;
   init_state.offset_T_L_I = Lidar_T_wrt_IMU;
   init_state.offset_R_L_I = Lidar_R_wrt_IMU;
